@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+!.env.example
+
+/AGENTS.md
+/.opencode/
+/opencode.json
+/opencode.jsonc
+
+/*.docx
+/*.pptx
+/grafana/lab6-dashboard-demo.png
