@@ -1,7 +1,7 @@
 import threading
 import unittest
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from demo_service import create_server
 
@@ -45,3 +45,23 @@ class DemoServiceTest(unittest.TestCase):
         with error.exception as response:
             self.assertEqual(response.code, 404)
         self.assertEqual(self.counter(), 0)
+
+    def test_status_counts_exclude_health_and_metrics(self):
+        with self.request("/") as response:
+            self.assertEqual(response.status, 200)
+        with self.request("/health") as response:
+            self.assertEqual(response.status, 200)
+        with self.assertRaises(HTTPError) as error:
+            self.request("/unknown")
+        with error.exception as response:
+            self.assertEqual(response.code, 404)
+        with self.assertRaises(HTTPError) as error:
+            urlopen(Request(self.base + "/", method="POST"), timeout=3)
+        with error.exception as response:
+            self.assertEqual(response.code, 501)
+
+        with self.request("/metrics") as response:
+            lines = response.read().decode().splitlines()
+        for status_class in ("2xx", "4xx", "5xx"):
+            self.assertIn(f'coursework_http_responses_total{{status_class="{status_class}"}} 1', lines)
+        self.assertEqual(self.counter(), 1)

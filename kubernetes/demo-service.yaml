@@ -24,7 +24,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: demo
-          image: coursework-demo:v0.1.0
+          image: coursework-demo:v0.2.0
           imagePullPolicy: Never
           ports:
             - name: http

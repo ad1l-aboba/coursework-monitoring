@@ -1,0 +1,106 @@
+# Дополнительный файл для локальной проверки Telegram, не подключается в CI.
+prometheus:
+  serverFiles:
+    alerting_rules.yml:
+      groups:
+        - name: coursework-availability
+          rules:
+            - alert: CourseworkDemoUnavailable
+              expr: (max(up{namespace="monitoring", app="coursework-demo"}) or vector(0)) == 0
+              for: 1m
+              labels:
+                channel: coursework-telegram
+                severity: outage
+              annotations:
+                summary: тестовый сервис курсовой недоступен.
+                resolved: тестовый сервис курсовой снова доступен.
+            - alert: CourseworkLowDiskSpace
+              expr: >-
+                100 * node_filesystem_avail_bytes{namespace="monitoring", mountpoint="/var"}
+                / (node_filesystem_size_bytes{namespace="monitoring", mountpoint="/var"} > 0) < 15
+              labels:
+                channel: coursework-telegram
+                severity: warning
+              annotations:
+                summary: 'На /var осталось меньше 15% свободного места ({{ printf "%.1f" $value }}%).'
+                resolved: предупреждение о свободном месте на /var снято.
+            - alert: CourseworkHighCpu
+              expr: >-
+                100 * (1 - avg by (instance) (
+                  rate(node_cpu_seconds_total{namespace="monitoring", mode="idle"}[5m])
+                )) > 80
+              for: 5m
+              labels:
+                channel: coursework-telegram
+                severity: warning
+              annotations:
+                summary: 'CPU узла kind загружен выше 80% уже 5 минут ({{ printf "%.1f" $value }}%).'
+                resolved: предупреждение о высокой загрузке CPU узла kind снято.
+            - alert: CourseworkLowMemory
+              expr: >-
+                100 * node_memory_MemAvailable_bytes{namespace="monitoring"}
+                / (node_memory_MemTotal_bytes{namespace="monitoring"} > 0) < 15
+              labels:
+                channel: coursework-telegram
+                severity: warning
+              annotations:
+                summary: 'На узле kind меньше 15% доступной памяти ({{ printf "%.1f" $value }}%).'
+                resolved: предупреждение о нехватке памяти на узле kind снято.
+            - alert: CourseworkContainerRestarts
+              expr: >-
+                sum(
+                  max_over_time(kube_pod_container_status_restarts_total{namespace="monitoring", pod=~"coursework-demo-.*", container="demo"}[10m])
+                  - min_over_time(kube_pod_container_status_restarts_total{namespace="monitoring", pod=~"coursework-demo-.*", container="demo"}[10m])
+                ) >= 3
+              labels:
+                channel: coursework-telegram
+                severity: warning
+              annotations:
+                summary: 'Число перезапусков coursework-demo за 10 минут: {{ printf "%.0f" $value }} (порог — 3).'
+                resolved: за последние 10 минут у coursework-demo меньше трёх перезапусков.
+            - alert: CourseworkHighHttp5xxRate
+              expr: >-
+                100 * sum(rate(coursework_http_responses_total{namespace="monitoring", app="coursework-demo", status_class="5xx"}[5m]))
+                / (sum(rate(coursework_http_responses_total{namespace="monitoring", app="coursework-demo"}[5m])) > 0) > 5
+              labels:
+                channel: coursework-telegram
+                severity: critical
+              annotations:
+                summary: 'За последние 5 минут больше 5% запросов завершились ошибкой 5xx ({{ printf "%.1f" $value }}%).'
+                resolved: правило о высокой доле HTTP 5xx больше не срабатывает.
+  alertmanager:
+    image:
+      tag: v0.28.1
+    extraSecretMounts:
+      - name: coursework-telegram
+        mountPath: /etc/coursework-telegram
+        secretName: coursework-telegram
+        readOnly: true
+    config:
+      route:
+        receiver: default-receiver
+        routes:
+          - receiver: coursework-telegram
+            matchers:
+              - channel="coursework-telegram"
+            group_by: [alertname]
+            group_wait: 10s
+            group_interval: 30s
+            repeat_interval: 1h
+      receivers:
+        - name: default-receiver
+        - name: coursework-telegram
+          telegram_configs:
+            - bot_token_file: /etc/coursework-telegram/token
+              # Обязательный параметр запуска: числовой chat_id передаётся через Helm.
+              chat_id: 0
+              send_resolved: true
+              parse_mode: HTML
+              message: >-
+                {{ range .Alerts -}}
+                {{ if eq .Status "resolved" }}Восстановление: {{ .Annotations.resolved -}}
+                {{ else if eq .Labels.severity "outage" }}Сбой: {{ .Annotations.summary -}}
+                {{ else if eq .Labels.severity "critical" }}Критично: {{ .Annotations.summary -}}
+                {{ else }}Предупреждение: {{ .Annotations.summary -}}
+                {{ end }}{{ "\n" }}
+                {{- end }}

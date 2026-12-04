@@ -17,14 +17,14 @@ jobs:
       - name: Локальные тесты
         run: python -B -m unittest discover -s tests -v
       - name: Сборка образа
-        run: docker build -t coursework-demo:v0.1.0 .
+        run: docker build -t coursework-demo:v0.2.0 .
       - name: Создание тестового кластера
         run: |
           curl -fsSLO https://kind.sigs.k8s.io/dl/v0.24.0/kind-linux-amd64
           install kind-linux-amd64 "$RUNNER_TEMP/kind"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/kind" create cluster --name lab6 --image kindest/node:v1.31.0@sha256:53df588e04085fd41ae12de0c3fe4c72f7013bba32a20e7325357a1ac94ba865 --wait 120s
-          "$RUNNER_TEMP/kind" load docker-image coursework-demo:v0.1.0 --name lab6
+          "$RUNNER_TEMP/kind" load docker-image coursework-demo:v0.2.0 --name lab6
       - name: Развёртывание мониторинга и приложения
         run: |
           helm repo add grafana https://grafana.github.io/helm-charts
