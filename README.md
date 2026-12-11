@@ -2,7 +2,8 @@
 
 Учебный стенд мониторинга серверов: Kubernetes в kind, Prometheus для
 сбора метрик, Grafana для дашбордов и Loki для журналов. Тестовый HTTP-сервис
-показывает, как запрос к приложению превращается в точку на графике.
+показывает, как запрос к приложению превращается в точку на графике. Собственный
+журнал инцидентов связывает сигнал мониторинга, реакцию дежурного и восстановление.
 
 ## Файлы
 
@@ -12,6 +13,8 @@
   файловая система `/var`, сетевой трафик и счётчик запросов к сервису.
 - `demo_service.py`, `Dockerfile`, `kubernetes/demo-service.yaml` — тестовый
   HTTP-сервис, его образ и манифесты Kubernetes.
+- `incident_service.py`, `Dockerfile.incidents`, `kubernetes/incident-service.yaml` —
+  веб-журнал инцидентов и его развёртывание с постоянным хранилищем.
 
 ## Подготовка стенда
 
@@ -148,6 +151,60 @@ Alertmanager отправляет сообщение при срабатыван
    одной до нуля и дождитесь сообщения о сбое. Верните одну реплику и
    дождитесь сообщения о восстановлении. Опрос Prometheus и выдержка
    правила занимают время: уведомление о сбое не приходит мгновенно.
+
+## Журнал инцидентов
+
+Alertmanager передаёт оповещения журналу по HTTP. Повторная доставка по тому же
+оповещению и времени начала не создаёт новую карточку. Кнопка «Взять в работу»
+записывает время реакции; восстановление отмечается после снятия оповещения.
+История хранится в SQLite на постоянном томе кластера. Ссылка в карточке открывает
+Grafana через локальный проброс на порту `8080`.
+
+1. Собрать образ в PowerShell из корня проекта и загрузить его в существующий kind:
+
+   ```powershell
+   docker --context desktop-linux build -f Dockerfile.incidents -t coursework-incidents:v0.1.0 .
+   wsl.exe -d Ubuntu -- kind load docker-image coursework-incidents:v0.1.0 --name lab6
+   ```
+
+2. В Ubuntu проверить манифест, применить его и дождаться готовности:
+
+   ```bash
+   kubectl --context kind-lab6 -n monitoring apply --dry-run=server -f kubernetes/incident-service.yaml
+   kubectl --context kind-lab6 -n monitoring apply -f kubernetes/incident-service.yaml
+   kubectl --context kind-lab6 -n monitoring rollout status deployment/coursework-incidents --timeout=120s
+   ```
+
+3. При подключённом Telegram повторить команду Helm из раздела выше, сохранив
+   параметр ID чата, и добавить в неё два параметра:
+
+   ```bash
+   --set-string 'prometheus.alertmanager.config.receivers[1].webhook_configs[0].url=http://coursework-incidents.monitoring.svc:8080/webhook' \
+   --set 'prometheus.alertmanager.config.receivers[1].webhook_configs[0].send_resolved=true'
+   ```
+
+   На чистом стенде без Telegram можно применить оба файла значений в этом
+   порядке: `helm/telegram-values.yaml`, `helm/incidents-ci-values.yaml`.
+   Вариант CI заменяет Telegram webhook журнала и предназначен для отдельного
+   тестового кластера без токена.
+
+4. Открыть журнал через отдельный локальный проброс:
+
+   ```bash
+   kubectl --context kind-lab6 -n monitoring port-forward svc/coursework-incidents 18082:8080
+   ```
+
+   Страница: `http://127.0.0.1:18082`. Обновляйте её после прихода событий.
+   Проверка `5xx`: на свежих счётчиках отправить 12 запросов `GET /` и два
+   `POST /` к тестовому приложению (оно отвечает `501` на этот метод).
+   После появления карточки отметить её «В работе» и отправить ещё 60 успешных
+   запросов. Дать Prometheus и Alertmanager обработать данные, затем проверить,
+   что карточка с тем же номером перешла в историю. Отклик `/health` не
+   подтверждает отсутствие ошибок на пользовательском маршруте.
+
+Журнал рассчитан на доверенный учебный кластер и локальный доступ оператора.
+Время в карточке указано в UTC; интервал между началом и снятием оповещения
+не равен полному времени пользовательского сбоя.
 
 ## Особенности измерения
 

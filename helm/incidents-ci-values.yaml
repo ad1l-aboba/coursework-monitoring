@@ -1,0 +1,11 @@
+# Вместо Telegram направляем те же учебные оповещения в журнал. Секреты в CI не нужны.
+prometheus:
+  alertmanager:
+    extraSecretMounts: []
+    config:
+      receivers:
+        - name: default-receiver
+        - name: coursework-telegram
+          webhook_configs:
+            - url: http://coursework-incidents.monitoring.svc:8080/webhook
+              send_resolved: true

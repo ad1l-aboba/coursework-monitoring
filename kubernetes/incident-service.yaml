@@ -1,0 +1,86 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: coursework-incidents
+  namespace: monitoring
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coursework-incidents
+  namespace: monitoring
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: coursework-incidents
+  template:
+    metadata:
+      labels:
+        app: coursework-incidents
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: journal
+          image: coursework-incidents:v0.1.0
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: GRAFANA_URL
+              value: http://127.0.0.1:8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 96Mi
+          volumeMounts:
+            - name: journal-data
+              mountPath: /data
+      volumes:
+        - name: journal-data
+          persistentVolumeClaim:
+            claimName: coursework-incidents
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coursework-incidents
+  namespace: monitoring
+spec:
+  selector:
+    app: coursework-incidents
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

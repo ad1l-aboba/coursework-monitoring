@@ -16,31 +16,48 @@ jobs:
           python-version: "3.12"
       - name: Локальные тесты
         run: python -B -m unittest discover -s tests -v
-      - name: Сборка образа
-        run: docker build -t coursework-demo:v0.2.0 .
+      - name: Сборка образов
+        run: |
+          docker build -t coursework-demo:v0.2.0 .
+          docker build -f Dockerfile.incidents -t coursework-incidents:v0.1.0 .
       - name: Создание тестового кластера
         run: |
           curl -fsSLO https://kind.sigs.k8s.io/dl/v0.24.0/kind-linux-amd64
           install kind-linux-amd64 "$RUNNER_TEMP/kind"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/kind" create cluster --name lab6 --image kindest/node:v1.31.0@sha256:53df588e04085fd41ae12de0c3fe4c72f7013bba32a20e7325357a1ac94ba865 --wait 120s
-          "$RUNNER_TEMP/kind" load docker-image coursework-demo:v0.2.0 --name lab6
+          "$RUNNER_TEMP/kind" load docker-image coursework-demo:v0.2.0 coursework-incidents:v0.1.0 --name lab6
       - name: Развёртывание мониторинга и приложения
         run: |
           helm repo add grafana https://grafana.github.io/helm-charts
           helm upgrade --install loki-stack grafana/loki-stack --version 2.10.3 \
             --kube-context kind-lab6 --namespace monitoring --create-namespace \
-            --values helm/lab6-values.yaml --wait --timeout 5m
+            --values helm/lab6-values.yaml --values helm/telegram-values.yaml \
+            --values helm/incidents-ci-values.yaml --wait --timeout 5m
           kubectl --context kind-lab6 apply --dry-run=server -f kubernetes/demo-service.yaml
           kubectl --context kind-lab6 apply -f kubernetes/demo-service.yaml
           kubectl --context kind-lab6 -n monitoring rollout status deployment/coursework-demo --timeout=120s
-      - name: Проверка маршрутов и сбора метрик
+          kubectl --context kind-lab6 -n monitoring apply --dry-run=server -f kubernetes/incident-service.yaml
+          kubectl --context kind-lab6 -n monitoring apply -f kubernetes/incident-service.yaml
+          kubectl --context kind-lab6 -n monitoring rollout status deployment/coursework-incidents --timeout=120s
+      - name: Проверка метрик и жизненного цикла инцидента
         run: |
           kubectl --context kind-lab6 -n monitoring port-forward svc/coursework-demo 18081:8080 &
           demo=$!
           kubectl --context kind-lab6 -n monitoring port-forward svc/loki-stack-prometheus-server 19091:80 &
           prometheus=$!
-          trap 'kill "$demo" "$prometheus" 2>/dev/null || true' EXIT
+          kubectl --context kind-lab6 -n monitoring port-forward svc/coursework-incidents 18082:8080 &
+          journal=$!
+          trap 'kill "$demo" "$prometheus" "$journal" 2>/dev/null || true' EXIT
           curl -fsS --max-time 3 --retry 5 --retry-connrefused http://127.0.0.1:18081/health
           curl -fsS --max-time 3 --retry 5 --retry-connrefused http://127.0.0.1:19091/-/ready
-          python -B scripts/smoke-test.py http://127.0.0.1:18081 http://127.0.0.1:19091
+          curl -fsS --max-time 3 --retry 5 --retry-connrefused http://127.0.0.1:18082/health
+          python -B scripts/smoke-test.py http://127.0.0.1:18081 http://127.0.0.1:19091 http://127.0.0.1:18082
+          kubectl --context kind-lab6 -n monitoring rollout restart deployment/coursework-incidents
+          kubectl --context kind-lab6 -n monitoring rollout status deployment/coursework-incidents --timeout=120s
+          kill "$journal" 2>/dev/null || true
+          wait "$journal" 2>/dev/null || true
+          kubectl --context kind-lab6 -n monitoring port-forward svc/coursework-incidents 18082:8080 &
+          journal=$!
+          curl -fsS --max-time 3 --retry 5 --retry-connrefused http://127.0.0.1:18082/ \
+            | grep -F 'data-rule="CourseworkHighHttp5xxRate" data-status="Восстановлено"'
