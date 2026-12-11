@@ -97,7 +97,7 @@ def render_card(row, grafana_url):
     action = ""
     if row["resolved_at"]:
         elapsed = datetime.fromisoformat(row["resolved_at"]) - datetime.fromisoformat(row["started_at"])
-        duration = f"<dt>Длительность оповещения</dt><dd>{int(elapsed.total_seconds())} с</dd>"
+        duration = f"<div><dt>Длительность оповещения</dt><dd>{int(elapsed.total_seconds())} с</dd></div>"
     else:
         status = "В работе" if row["acknowledged_at"] else "Новый"
         if not row["acknowledged_at"]:
@@ -112,10 +112,10 @@ def render_card(row, grafana_url):
           <h3>{escape(row['summary'])}</h3>
           <p class="meta">{escape(row['name'])} · {escape(row['severity'] or 'Без приоритета')}</p>
           <dl>
-            <dt>Начало оповещения</dt><dd>{display_time(row['started_at'])}</dd>
-            <dt>Первый сигнал в журнале</dt><dd>{display_time(row['first_received_at'])}</dd>
-            <dt>Взят в работу</dt><dd>{display_time(row['acknowledged_at'])}</dd>
-            <dt>Снятие оповещения</dt><dd>{display_time(row['resolved_at'])}</dd>
+            <div><dt>Начало оповещения</dt><dd>{display_time(row['started_at'])}</dd></div>
+            <div><dt>Первый сигнал в журнале</dt><dd>{display_time(row['first_received_at'])}</dd></div>
+            <div><dt>Взят в работу</dt><dd>{display_time(row['acknowledged_at'])}</dd></div>
+            <div><dt>Снятие оповещения</dt><dd>{display_time(row['resolved_at'])}</dd></div>
             {duration}
           </dl>
           {action} {link}
